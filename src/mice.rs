@@ -8,9 +8,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const KYSONA: u16 = 0x3554;
-const DELUX: u16 = 0x258a;
+const DELUX_2022: u16 = 0x248a;
+const DELUX_2022_WIRED: u16 = 0x5b2e;
+const DELUX_2022_RECEIVER: u16 = 0x5b2f;
 const KYSONA_IDS: [u16; 2] = [0xf57d, 0xf57c];
-const DELUX_RECEIVER: u16 = 0x002f;
 type Result<T> = std::result::Result<T, String>;
 
 struct DeviceIo(windows_sys::Win32::Foundation::HANDLE);
@@ -196,217 +197,6 @@ fn checksum(bytes: &[u8]) -> u8 {
         .fold(0x55u8, |acc, byte| acc.wrapping_sub(*byte))
 }
 
-// IDs are shared by SinoWealth receivers. Validate the HID layout, firmware
-// and config page before enabling configuration changes.
-struct Delux {
-    command: HidDevice,
-    config: HidDevice,
-    wired: bool,
-}
-
-impl Delux {
-    fn connect(api: &HidApi) -> Result<Self> {
-        for pid in [0x002e, DELUX_RECEIVER] {
-            let open = |report, desc_needle: &[u8]| -> Option<HidDevice> {
-                api.device_list()
-                    .filter(|i| {
-                        i.vendor_id() == DELUX
-                            && i.product_id() == pid
-                            && i.interface_number() == 1
-                            && i.usage_page() == 0xff00
-                    })
-                    .find_map(|info| {
-                        let hid = info.open_device(api).ok()?;
-                        let mut desc = [0; 4096];
-                        let n = hid.get_report_descriptor(&mut desc).ok()?;
-                        (desc[..n].windows(2).any(|w| w == [0x85, report])
-                            && desc[..n]
-                                .windows(desc_needle.len())
-                                .any(|w| w == desc_needle))
-                        .then_some(hid)
-                    })
-            };
-            if let (Some(command), Some(config)) =
-                (open(5, &[0x95, 7, 0xb1]), open(8, &[0x96, 7, 2, 0xb1]))
-            {
-                let dev = Self {
-                    command,
-                    config,
-                    wired: pid == 0x002e,
-                };
-                let version = dev.query(1)?;
-                if &version[2..6] != b"2800" {
-                    return Err(format!(
-                        "Variante do Delux ainda não validada ({:02x?}).",
-                        &version[2..6]
-                    ));
-                }
-                if !dev.wired && dev.query(0x80)?[2] != 1 {
-                    return Err("Receptor conectado. Ligue ou mova o Delux e tente de novo.".into());
-                }
-                return Ok(dev);
-            }
-        }
-        Err("Conecte o Delux M800 pelo receptor 2,4 GHz ou pelo cabo USB.".into())
-    }
-
-    fn send(&self, cmd: u8) -> Result<()> {
-        self.command
-            .send_feature_report(&[5, cmd, 0, 0, 0, 0, 0, 0])
-            .map_err(|e| e.to_string())
-    }
-
-    fn query(&self, cmd: u8) -> Result<[u8; 8]> {
-        self.send(cmd)?;
-        if cmd == 0x90 {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let mut reply = [0; 8];
-        reply[0] = 5;
-        let n = self
-            .command
-            .get_feature_report(&mut reply)
-            .map_err(|e| e.to_string())?;
-        if n < 6 || reply[0..2] != [5, cmd] {
-            return Err(format!(
-                "Resposta inválida do Delux ({cmd:#04x}): {reply:02x?}."
-            ));
-        }
-        Ok(reply)
-    }
-
-    fn charge(&self) -> Result<crate::battery::Charge> {
-        Ok(delux_charge(self.query(0x90)?, self.wired))
-    }
-
-    fn page(&self, offset: u8) -> u8 {
-        if self.wired {
-            0x11 + offset
-        } else {
-            0x21 + offset
-        }
-    }
-
-    fn read(&self) -> Result<[u8; 520]> {
-        self.read_page(0, 154)
-    }
-
-    fn read_page(&self, offset: u8, size: usize) -> Result<[u8; 520]> {
-        let page = self.page(offset);
-        self.send(page)?;
-        if !self.wired {
-            std::thread::sleep(Duration::from_millis(35));
-        }
-        let mut config = [0; 520];
-        config[0] = 8;
-        let n = self
-            .config
-            .get_feature_report(&mut config)
-            .map_err(|e| e.to_string())?;
-        if n != size
-            || config[..2] != [8, page]
-            || (offset == 0 && !(1..=8).contains(&(config[11] & 15)))
-        {
-            return Err(format!(
-                "Configuração do Delux não reconhecida ({n} bytes, {:02x?}).",
-                &config[..12]
-            ));
-        }
-        Ok(config)
-    }
-
-    fn apply(&self, before: &[u8; 520], after: &[u8; 520]) -> Result<()> {
-        let current = self.read()?;
-        if current[8..154] != before[8..154] {
-            return Err("O perfil do Delux mudou. Releia o mouse antes de aplicar.".into());
-        }
-        if before == after {
-            return Ok(());
-        }
-        let applied = self
-            .write_config(after)
-            .and_then(|_| self.read())
-            .and_then(|readback| {
-                let matches = [10..12, 13..29, 45..70, 72..76].into_iter().all(|range| {
-                    range
-                        .into_iter()
-                        .all(|i| before[i] == after[i] || readback[i] == after[i])
-                });
-                if matches {
-                    Ok(())
-                } else {
-                    Err("O Delux recusou parte dos ajustes.".into())
-                }
-            });
-        if let Err(error) = applied {
-            let restored = self
-                .read()
-                .and_then(|current| {
-                    if current[8..154] != before[8..154] {
-                        self.write_config(before)?;
-                    }
-                    self.read()
-                })
-                .is_ok_and(|readback| readback[8..154] == before[8..154]);
-            return Err(format!(
-                "{error} {}",
-                if restored {
-                    "A configuração anterior foi confirmada."
-                } else {
-                    "Releia para conferir a configuração gravada."
-                }
-            ));
-        }
-        Ok(())
-    }
-
-    fn write_config(&self, value: &[u8; 520]) -> Result<()> {
-        let mut packet = *value;
-        packet[3] = 146;
-        self.config
-            .send_feature_report(&packet)
-            .map_err(|e| e.to_string())?;
-        std::thread::sleep(Duration::from_millis(80));
-        self.query(0x90).map(|_| ())
-    }
-
-    fn button_map(&self) -> Option<DeluxButtons> {
-        let page = self.read_page(1, 88).ok()?;
-        let mut map = [[0; 4]; 20];
-        for (slot, bytes) in map.iter_mut().zip(page[8..88].chunks_exact(4)) {
-            slot.copy_from_slice(bytes);
-        }
-        map.iter()
-            .any(|record| record[0] != 0)
-            .then_some(DeluxButtons(map))
-    }
-
-    fn write_buttons(&self, buttons: &DeluxButtons) -> Result<()> {
-        if !buttons.has_left_click() {
-            return Err("Mantenha pelo menos um botão com clique esquerdo.".into());
-        }
-        if !self.wired && self.query(0x80)?[2] != 1 {
-            return Err("O Delux está fora do alcance do receptor.".into());
-        }
-        let mut report = [0; 520];
-        report[..4].copy_from_slice(&[8, self.page(1), 0, 80]);
-        for (bytes, slot) in report[8..88].chunks_exact_mut(4).zip(buttons.0) {
-            bytes.copy_from_slice(&slot);
-        }
-        self.config
-            .send_feature_report(&report)
-            .map_err(|err| err.to_string())?;
-        std::thread::sleep(Duration::from_millis(80));
-        self.query(0x90)?;
-        if let Some(readback) = self.button_map() {
-            if readback != *buttons {
-                return Err("O mapa lido do Delux diverge do mapa enviado.".into());
-            }
-        }
-        Ok(())
-    }
-}
-
 fn delux_charge(reply: [u8; 8], wired: bool) -> crate::battery::Charge {
     use crate::battery::Charge;
     // The vendor M800DB app uses 0x90 for charge status. The receiver
@@ -504,7 +294,7 @@ impl Tab {
             Self::Overview => "Visão geral",
             Self::Keyboard => "AJAZZ AK680 MAX",
             Self::Kysona => "Kysona M600",
-            Self::Delux => "Delux M800DB",
+            Self::Delux => "Delux M800DB 2022",
         }
     }
 }
@@ -555,110 +345,94 @@ fn read(tab: Tab, previous: Option<(Snapshot, Settings)>) -> Result<Snapshot> {
             })
         }
         Tab::Delux => {
-            let device = Delux::connect(&api)?;
-            let mut config = device.read()?;
-            let mut sent_buttons = None;
-            let mut notice = None;
-            let mut buttons = device.button_map();
-            if let Some((snapshot, Settings::Delux(after))) = previous {
-                if snapshot.wired != device.wired {
-                    return Err("A conexão mudou. Aguarde a nova leitura.".into());
-                }
-                if let Settings::Delux(before) = snapshot.settings {
-                    let pending_map = if before.buttons != after.buttons {
-                        let map = after
-                            .buttons
-                            .as_ref()
-                            .ok_or("Selecione um mapa de botões.")?;
-                        if buttons.is_some() && before.buttons != buttons {
-                            return Err(
-                                "O mapa de botões mudou. Releia o Delux antes de gravar.".into()
-                            );
-                        }
-                        Some(map)
-                    } else {
-                        None
-                    };
-                    let config_changed = before.config != after.config;
-                    if config_changed {
-                        device.apply(&before.config, &after.config)?;
-                        config = device.read()?;
-                    }
-                    if let Some(map) = pending_map {
-                        if let Err(error) = device.write_buttons(map) {
-                            if config_changed && device.apply(&config, &before.config).is_err() {
-                                return Err(format!(
-                                    "{error} Releia o Delux para conferir os outros ajustes."
-                                ));
-                            }
-                            return Err(error);
-                        }
-                        buttons = device.button_map();
-                        notice = Some(match map.cache(device.wired) {
-                            Err(error) => error,
-                            Ok(()) if buttons.is_some() => {
-                                "Mapa de botões confirmado no Delux.".into()
-                            }
-                            Ok(()) => {
-                                "Mapa de botões enviado ao Delux. A cópia local foi salva.".into()
-                            }
-                        });
-                        sent_buttons = Some(map.clone());
-                    }
-                }
-            }
-            let buttons_read = buttons.is_some();
-            Ok(Snapshot {
-                wired: device.wired,
-                settings: Settings::Delux(Box::new(DeluxSettings {
-                    config,
-                    buttons: buttons
-                        .or(sent_buttons)
-                        .or_else(|| DeluxButtons::cached(device.wired)),
-                    buttons_read,
-                })),
-                notice,
-            })
+            let Some(wired) = delux_2022_connection(&api) else {
+                return Err("Conecte o Delux M800DB 2022 pelo cabo ou pelo receptor.".into());
+            };
+            let connection = if wired {
+                "cabo USB"
+            } else {
+                "receptor de 2,4 GHz"
+            };
+            Err(format!(
+                "M800DB 2022 detectado por {connection}. Os ajustes e a bateria ainda aguardam validação no dispositivo."
+            ))
         }
         Tab::Overview | Tab::Keyboard => unreachable!(),
     }
 }
 
+fn delux_2022_transport(vendor: u16, product: u16) -> Option<bool> {
+    match (vendor, product) {
+        (DELUX_2022, DELUX_2022_WIRED) => Some(true),
+        (DELUX_2022, DELUX_2022_RECEIVER) => Some(false),
+        _ => None,
+    }
+}
+
+fn delux_2022_connection(api: &HidApi) -> Option<bool> {
+    [DELUX_2022_WIRED, DELUX_2022_RECEIVER]
+        .into_iter()
+        .find_map(|product| {
+            api.device_list()
+                .find(|device| device.vendor_id() == DELUX_2022 && device.product_id() == product)
+                .and_then(|device| delux_2022_transport(device.vendor_id(), device.product_id()))
+        })
+}
+
+pub fn identify_delux() -> Result<()> {
+    let api = HidApi::new().map_err(|error| error.to_string())?;
+    let mut found = false;
+    for device in api.device_list() {
+        if let Some(wired) = delux_2022_transport(device.vendor_id(), device.product_id()) {
+            found = true;
+            println!(
+                "{:04X}:{:04X} · {} · interface {} · usage {:04X}:{:04X}",
+                device.vendor_id(),
+                device.product_id(),
+                if wired { "USB" } else { "2,4 GHz" },
+                device.interface_number(),
+                device.usage_page(),
+                device.usage(),
+            );
+        }
+    }
+    if found {
+        Ok(())
+    } else {
+        Err("Delux M800DB 2022 não detectado (248A:5B2E / 248A:5B2F).".into())
+    }
+}
+
 pub fn connections() -> Option<[Option<bool>; 2]> {
     let api = HidApi::new().ok()?;
-    let link = |vendor, pids: [u16; 2]| {
-        pids.into_iter().enumerate().find_map(|(index, product)| {
-            api.device_list()
-                .any(|device| device.vendor_id() == vendor && device.product_id() == product)
-                .then_some(index == 0)
-        })
-    };
-    Some([
-        link(KYSONA, KYSONA_IDS),
-        link(DELUX, [0x002e, DELUX_RECEIVER]),
-    ])
+    Some([None, delux_2022_connection(&api)])
 }
 
 pub fn batteries() -> Option<Vec<crate::battery::Reading>> {
     use crate::battery::{Charge, Reading};
-    let _io = DeviceIo::acquire(0).ok()??;
     let api = HidApi::new().ok()?;
-    let has = |vid, pids: &[u16]| {
-        api.device_list()
-            .any(|d| d.vendor_id() == vid && pids.contains(&d.product_id()))
-    };
-    let mut readings = Vec::new();
-    if has(DELUX, &[0x002e, DELUX_RECEIVER]) {
-        let mut wired = has(DELUX, &[0x002e]);
-        let charge = Delux::connect(&api)
-            .and_then(|mouse| {
-                wired = mouse.wired;
-                mouse.charge()
+    Some(
+        delux_2022_connection(&api)
+            .map(|wired| {
+                Reading::mouse(
+                    "delux-m800",
+                    "Delux M800DB 2022",
+                    wired,
+                    Charge::Unavailable,
+                )
             })
-            .unwrap_or(Charge::Unavailable);
-        readings.push(Reading::mouse("delux-m800", "Delux M800DB", wired, charge));
-    }
-    Some(readings)
+            .into_iter()
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn m800db_2022_rejects_the_previous_hub_mouse_ids() {
+    assert_eq!(delux_2022_transport(0x248a, 0x5b2e), Some(true));
+    assert_eq!(delux_2022_transport(0x248a, 0x5b2f), Some(false));
+    assert_eq!(delux_2022_transport(0x258a, 0x002e), None);
+    assert_eq!(delux_2022_transport(0x258a, 0x002f), None);
 }
 
 fn kysona_changes(before: &[u8; 192], after: &[u8; 192]) -> Vec<Change> {

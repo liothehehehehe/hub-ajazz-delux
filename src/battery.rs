@@ -91,15 +91,11 @@ fn old_mouse_reading_keeps_the_age_of_the_last_measurement() {
 pub type MouseCharges = [Option<MouseCharge>; 2];
 
 fn snapshot_path() -> std::path::PathBuf {
-    std::env::temp_dir().join("Hub-AJAZZ-Delux-battery.json")
+    std::env::temp_dir().join("Hub-AJAZZ-Delux-2022-battery.json")
 }
 
 pub fn mouse_charges() -> MouseCharges {
-    let path = if crate::desktop::original_battery_monitor_running() {
-        std::env::temp_dir().join("MAD68-Rust-battery.json")
-    } else {
-        snapshot_path()
-    };
+    let path = snapshot_path();
     // Ignore a file left behind by a monitor that stopped publishing.
     let fresh = std::fs::metadata(&path)
         .and_then(|metadata| metadata.modified())
@@ -297,7 +293,10 @@ pub fn run() -> std::io::Result<()> {
 }
 
 fn complete(mut readings: Vec<Reading>) -> Vec<Reading> {
-    for (position, (id, name)) in [("delux-m800", "Delux M800DB")].into_iter().enumerate() {
+    for (position, (id, name)) in [("delux-m800", "Delux M800DB 2022")]
+        .into_iter()
+        .enumerate()
+    {
         if !readings.iter().any(|reading| reading.id == id) {
             readings.insert(
                 position,

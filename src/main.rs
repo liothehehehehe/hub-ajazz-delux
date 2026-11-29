@@ -2034,6 +2034,7 @@ impl App {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
         Some("--monitor-bateria") => battery::run()?,
+        Some("--identificar-delux") => mice::identify_delux()?,
         Some("--baterias") => {
             for reading in battery::scan() {
                 println!(

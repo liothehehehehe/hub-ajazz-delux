@@ -3,8 +3,8 @@
 Edição Windows em Rust com a interface do Hub de periféricos.
 
 - **AJAZZ AK680 MAX com fio e RGB.** O suporte de hardware está direcionado ao USB 0C45:80B2. Inclui leitura e gravação do ponto de atuação, perfis locais e atalhos, seleção de efeitos, ajuste de brilho e velocidade, prévia interativa e cor individual por tecla. O protocolo público cobre essa identificação USB. Outras variantes precisam ser identificadas primeiro. As animações da prévia são aproximações.
-- **Delux M800DB 2022 (3325/3335).** Reaproveita a integração validada do hub anterior para o receptor 258A:002F e o cabo 258A:002E. Sensibilidade, botões, iluminação e bateria seguem os recursos e as leituras da variante conectada. A faixa fica no monitor secundário e passa ao principal quando o Windows retira a barra secundária.
-- O aplicativo e seus perfis têm identificação própria. Ao rodar os dois hubs neste PC, o monitor de bateria do original tem prioridade na barra para evitar duas faixas.
+- **Delux M800DB 2022 (3325/3335).** O driver oficial desta revisão procura o cabo USB `248A:5B2E` e o receptor `248A:5B2F`. O hub identifica esses dispositivos. Os ajustes de sensibilidade, botões, iluminação e a porcentagem da bateria ainda precisam ser implementados e validados nessa revisão.
+- O aplicativo e seus perfis têm identificação própria. O comando `--identificar-delux` lista as interfaces da revisão 2022 sem gravar configurações.
 
 ## Executar e compilar
 
