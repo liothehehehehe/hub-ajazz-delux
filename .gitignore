@@ -1,0 +1,8 @@
+/target/
+/.cargo-home/
+/.rustup-home/
+/llvm-mingw-*/
+/mingw64/
+/*.exe
+/AK680-MAX-config.json
+/Delux-M800-botoes-*.json
