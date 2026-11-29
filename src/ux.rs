@@ -302,6 +302,10 @@ pub fn panel_surface() -> Color32 {
     themed(surface(), Color32::from_rgba_unmultiplied(18, 22, 16, 128))
 }
 
+pub fn stage_surface() -> Color32 {
+    themed(sidebar(), Color32::from_rgba_unmultiplied(13, 17, 13, 157))
+}
+
 pub fn centered(ui: &mut egui::Ui, max_width: f32, content: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width().min(max_width);
     let offset = ((ui.available_width() - width) / 2.0).floor();

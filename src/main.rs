@@ -992,7 +992,7 @@ impl App {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ux::panel_frame()
-                                .fill(ux::sidebar())
+                                .fill(ux::stage_surface())
                                 .inner_margin(egui::Margin::same(12))
                                 .show(ui, |ui| {
                                     ui.set_width(card_width - 26.0);
@@ -1133,7 +1133,7 @@ impl App {
             let [effects, colors] = columns else {
                 unreachable!("two lighting columns")
             };
-            ux::panel_frame().fill(ux::sidebar()).show(effects, |ui| {
+            ux::panel_frame().fill(ux::stage_surface()).show(effects, |ui| {
                 ui.set_width(ui.available_width());
                 ux::section_title(ui, "Efeitos");
                 let cell_width =
@@ -1189,7 +1189,7 @@ impl App {
                     );
                 }
             });
-            ux::panel_frame().fill(ux::sidebar()).show(colors, |ui| {
+            ux::panel_frame().fill(ux::stage_surface()).show(colors, |ui| {
                 ui.set_width(ui.available_width());
                 let custom = self.light.effect == 1;
                 if !custom {
@@ -1876,7 +1876,7 @@ impl App {
                 },
             );
             ux::panel_frame()
-                .fill(ux::sidebar())
+                .fill(ux::stage_surface())
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
@@ -1956,7 +1956,7 @@ impl App {
         let glow = self.gallery_lighting.draft_glow(ui.ctx(), draft, &edits);
         let width = ui.available_width();
         ux::panel_frame()
-            .fill(ux::sidebar())
+            .fill(ux::stage_surface())
             .inner_margin(egui::Margin::same(7))
             .show(ui, |ui| {
                 ui.set_width(width - 16.0);
@@ -2020,7 +2020,7 @@ impl App {
         let multi = page == Performance;
         let width = ui.available_width();
         ux::panel_frame()
-            .fill(ux::sidebar())
+            .fill(ux::stage_surface())
             .inner_margin(egui::Margin::same(7))
             .show(ui, |ui| {
                 ui.set_width(width - 16.0);
