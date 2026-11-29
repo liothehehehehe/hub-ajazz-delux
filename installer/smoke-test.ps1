@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:RUNNER_TEMP 'hub-install-test'
 $startMenu = [Environment]::GetFolderPath('Programs', 'DoNotVerify')
 $desktop = [Environment]::GetFolderPath('DesktopDirectory', 'DoNotVerify')
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$runKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
 $runValue = 'Hub-AJAZZ-Delux'
 $shortcut = 'Hub AJAZZ + Delux.lnk'
 $shell = New-Object -ComObject WScript.Shell
@@ -37,7 +37,7 @@ function Test-ShortcutRemoved([string] $folder) {
 }
 
 function Get-StartupCommand {
-    Get-ItemPropertyValue -LiteralPath $runKey -Name $runValue -ErrorAction SilentlyContinue
+    [Microsoft.Win32.Registry]::GetValue($runKey, $runValue, $null)
 }
 
 try {
@@ -47,10 +47,12 @@ try {
     if ((Get-StartupCommand) -ne ('"{0}" --hub' -f $target)) {
         throw 'A abertura automática não aponta para o executável instalado.'
     }
+    Write-Host 'Instalação padrão, atalhos e abertura automática verificados.'
 
     Install-Hub @('/TASKS=desktopicon')
     Test-Shortcut $desktop
     if (Get-StartupCommand) { throw 'A abertura automática permaneceu ativa.' }
+    Write-Host 'A opção de desativar a abertura automática foi verificada.'
     Install-Hub @('/TASKS=desktopicon,launchwithwindows')
 } finally {
     if (Test-Path -LiteralPath $uninstaller) {
@@ -62,3 +64,4 @@ Test-ShortcutRemoved $startMenu
 Test-ShortcutRemoved $desktop
 if (Get-StartupCommand) { throw 'A abertura automática permaneceu após a desinstalação.' }
 if (Test-Path -LiteralPath $target) { throw 'O executável permaneceu após a desinstalação.' }
+Write-Host 'Desinstalação e remoção dos atalhos verificadas.'
