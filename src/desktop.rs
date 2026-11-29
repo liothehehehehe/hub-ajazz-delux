@@ -37,6 +37,7 @@ use windows_sys::Win32::{
 pub const TITLE: &str = "Hub AJAZZ + Delux";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "Hub-AJAZZ-Delux";
+const STARTUP_ARGUMENT: &str = "--hub";
 pub const BATTERY_INSTANCE: &str = "Local\\Hub-AJAZZ-Delux-Battery";
 
 fn wide(value: &str) -> Vec<u16> {
@@ -98,7 +99,11 @@ fn startup_command(argument: &str) -> io::Result<Vec<u16>> {
 }
 
 pub fn startup_enabled() -> bool {
-    let Ok(command) = startup_command("--bandeja") else {
+    startup_argument_matches(STARTUP_ARGUMENT) || startup_argument_matches("--bandeja")
+}
+
+fn startup_argument_matches(argument: &str) -> bool {
+    let Ok(command) = startup_command(argument) else {
         return false;
     };
     let mut actual = vec![0u16; command.len()];
@@ -118,7 +123,7 @@ pub fn startup_enabled() -> bool {
 }
 
 pub fn set_startup(enabled: bool) -> io::Result<()> {
-    set_run_entry(RUN_NAME, "--bandeja", enabled)
+    set_run_entry(RUN_NAME, STARTUP_ARGUMENT, enabled)
 }
 
 pub fn original_battery_monitor_running() -> bool {

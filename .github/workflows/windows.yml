@@ -1,0 +1,82 @@
+name: Compilar para Windows
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Preparar a compilação
+        shell: pwsh
+        run: |
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $rc = Get-ChildItem $sdkBin -Directory |
+            Where-Object { $_.Name -match '^\d+(\.\d+){3}$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64/rc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+          if (!$rc) { throw 'Compilador de recursos do Windows SDK não encontrado.' }
+          "RC=$rc" >> $env:GITHUB_ENV
+          rustup target add x86_64-pc-windows-msvc
+      - name: Testar e compilar
+        shell: pwsh
+        run: |
+          cargo test --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item 'target/x86_64-pc-windows-msvc/release/hub-ajazz-delux.exe' 'Hub-AJAZZ-Delux.exe'
+      - name: Compilar o instalador
+        shell: pwsh
+        run: |
+          $innoSetup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $innoDir = Join-Path $env:RUNNER_TEMP 'Inno Setup'
+          $download = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe'
+          Invoke-WebRequest -Uri $download -OutFile $innoSetup
+          if ((Get-FileHash -LiteralPath $innoSetup -Algorithm SHA256).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'O arquivo do Inno Setup difere do publicado.'
+          }
+          $install = Start-Process -FilePath $innoSetup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=""$innoDir""" -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { exit $install.ExitCode }
+          $version = ((Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value)
+          & (Join-Path $innoDir 'ISCC.exe') "/DHubVersion=$version" 'installer/hub.iss'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Testar a instalação e os atalhos
+        shell: pwsh
+        run: ./installer/smoke-test.ps1 -Installer (Resolve-Path 'dist/Hub-AJAZZ-Delux-Setup.exe').Path
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Hub-AJAZZ-Delux-Windows
+          path: |
+            Hub-AJAZZ-Delux.exe
+            dist/Hub-AJAZZ-Delux-Setup.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Hub-AJAZZ-Delux-Windows
+      - name: Publicar executável
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" dist/Hub-AJAZZ-Delux-Setup.exe Hub-AJAZZ-Delux.exe --verify-tag --title "Hub AJAZZ + Delux $RELEASE_TAG" --notes "Hub de periféricos para Windows. O instalador cria um atalho na área de trabalho e oferece abertura automática com o Windows."

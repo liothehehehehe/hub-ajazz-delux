@@ -14,6 +14,7 @@ mod official_profile;
 mod parity;
 #[cfg(test)]
 mod parity_tests;
+mod presentation;
 mod remap_keyboard;
 mod settings;
 mod taskbar_battery;
@@ -24,6 +25,7 @@ use desktop::{Desktop, Event};
 use eframe::egui::{self, Color32, Vec2};
 use keyboard::{Keyboard, Lighting, Performance};
 use settings::{Profile, Store};
+use std::time::{Duration, Instant};
 
 const ROWS: [&[(usize, &str)]; 5] = [
     &[
@@ -309,7 +311,9 @@ struct App {
     device_tab: mice::Tab,
     photos: ux::DevicePhotos,
     zone_theme: bool,
-    zone_background: Option<egui::TextureHandle>,
+    landscapes: Option<presentation::Landscapes>,
+    transition: Option<presentation::Transition>,
+    entrance: Option<Instant>,
     gallery_lighting: light_preview::Preview,
     mouse_connections: Option<[Option<bool>; 2]>,
     mouse_charges: battery::MouseCharges,
@@ -358,6 +362,7 @@ impl App {
         let (store, load_error) = Store::open();
         let zone_theme = store.get().zone_theme;
         ux::configure(&cc.egui_ctx, zone_theme);
+        presentation::square_window(cc);
         let desktop = Desktop::start(cc.egui_ctx.clone(), store.clone());
         let draft = store.get().profiles[0].clone();
         let mut app = Self {
@@ -365,7 +370,9 @@ impl App {
             device_tab: mice::Tab::Overview,
             photos: ux::DevicePhotos::load(&cc.egui_ctx),
             zone_theme,
-            zone_background: None,
+            landscapes: None,
+            transition: None,
+            entrance: (!background).then(Instant::now),
             gallery_lighting: light_preview::Preview::default(),
             mouse_connections: None,
             mouse_charges: [None; 2],
@@ -602,9 +609,13 @@ impl App {
     }
 
     fn navigate(&mut self, tab: mice::Tab, context: &egui::Context) {
-        if self.device_tab == tab {
-            return;
+        if self.device_tab != tab && self.transition.is_none() {
+            self.transition = Some(presentation::Transition::to(tab));
+            context.request_repaint();
         }
+    }
+
+    fn open_tab(&mut self, tab: mice::Tab, context: &egui::Context) {
         self.device_tab = tab;
         self.keyboard_menu = None;
         self.keyboard_menu_pinned = false;
@@ -636,7 +647,7 @@ impl App {
         }
     }
 
-    fn overview(&mut self, ui: &mut egui::Ui) {
+    fn overview(&mut self, ui: &mut egui::Ui, screen: egui::Rect) {
         if self.keyboard_present != Some(false) {
             self.gallery_lighting.update(ui.ctx(), false);
         }
@@ -647,6 +658,11 @@ impl App {
         let gallery = ui.available_width().min(1280.0);
         let widths = gallery - gutter;
         let offset = (ui.available_width() - gallery) / 2.0;
+        let scene = self
+            .landscapes
+            .as_ref()
+            .filter(|_| self.zone_theme)
+            .and_then(|landscapes| landscapes.get(mice::Tab::Overview));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gutter;
             if offset > gutter {
@@ -663,6 +679,7 @@ impl App {
                     link,
                     charge,
                     glow.as_ref().filter(|_| tab == mice::Tab::Keyboard),
+                    scene.map(|scene| (scene, screen)),
                 ) {
                     selected = Some(tab);
                 }
@@ -856,7 +873,7 @@ impl App {
         ui.heading("Bandeja e reconexão");
         let mut startup = self.startup;
         if ui
-            .checkbox(&mut startup, "Iniciar minimizado na bandeja com o Windows")
+            .checkbox(&mut startup, "Abrir o hub ao entrar no Windows")
             .changed()
         {
             let result = desktop::set_startup(startup);
@@ -1460,6 +1477,26 @@ fn travel_slider(
 impl eframe::App for App {
     fn update(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
         self.handle_desktop_events(context);
+        let mut shade = 0.0_f32;
+        if let Some(transition) = &mut self.transition {
+            let (target, progress) = transition.tick(context);
+            shade = 1.0 - (2.0 * progress - 1.0).abs();
+            if progress >= 1.0 {
+                self.transition = None;
+            }
+            if let Some(tab) = target {
+                self.open_tab(tab, context);
+            }
+        }
+        if let Some(started) = self.entrance {
+            let remaining = 1.0 - (started.elapsed().as_secs_f32() / 0.28).min(1.0);
+            shade = shade.max(remaining);
+            if remaining > 0.0 {
+                context.request_repaint_after(Duration::from_millis(16));
+            } else {
+                self.entrance = None;
+            }
+        }
         let delux = self.device_link(mice::Tab::Delux);
         self.delux.poll(
             mice::Tab::Delux,
@@ -1489,8 +1526,8 @@ impl eframe::App for App {
             }
             label
         });
-        if self.zone_theme && self.zone_background.is_none() {
-            self.zone_background = ux::load_zone_background(context);
+        if self.zone_theme && self.landscapes.is_none() {
+            self.landscapes = Some(presentation::Landscapes::load(context));
         }
         let actions = ux::window_bar(
             context,
@@ -1510,14 +1547,18 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(24, 20)),
             )
             .show(context, |ui| {
+                let screen = ui.max_rect().expand2(egui::vec2(24.0, 20.0));
                 if self.zone_theme
-                    && let Some(texture) = &self.zone_background
+                    && let Some(scene) = self
+                        .landscapes
+                        .as_ref()
+                        .and_then(|images| images.get(self.device_tab))
                 {
-                    ux::paint_zone_background(ui, texture);
+                    scene.paint(ui.painter(), screen);
                 }
                 match self.device_tab {
                     mice::Tab::Overview => {
-                        egui::ScrollArea::vertical().show(ui, |ui| self.overview(ui));
+                        egui::ScrollArea::vertical().show(ui, |ui| self.overview(ui, screen));
                     }
                     tab @ mice::Tab::Delux => {
                         let link = self.device_link(tab);
@@ -1529,6 +1570,7 @@ impl eframe::App for App {
                 }
             });
         self.drawer(context);
+        presentation::shade(context, shade, self.zone_theme);
     }
 }
 
@@ -2061,6 +2103,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         argument => {
             let background = argument == Some("--bandeja");
+            let Some(instance) = desktop::Instance::open(background)? else {
+                return Ok(());
+            };
+            let icon = app_icon::load();
+            let viewport = egui::ViewportBuilder::default()
+                .with_icon(egui::IconData {
+                    width: icon.width(),
+                    height: icon.height(),
+                    rgba: icon.into_raw(),
+                })
+                .with_decorations(false);
+            if argument.is_none() {
+                let theme = Store::open().0.get().zone_theme;
+                eframe::run_native(
+                    "HUB",
+                    eframe::NativeOptions {
+                        viewport: viewport
+                            .with_inner_size([432.0, 206.0])
+                            .with_resizable(false)
+                            .with_taskbar(false),
+                        centered: true,
+                        ..Default::default()
+                    },
+                    Box::new(move |cc| {
+                        presentation::square_window(cc);
+                        Ok(Box::new(presentation::Splash::new(theme)))
+                    }),
+                )?;
+                drop(instance);
+                std::process::Command::new(std::env::current_exe()?)
+                    .arg("--hub")
+                    .spawn()?;
+                return Ok(());
+            }
             let monitor_error = if argument == Some("--sem-monitor") {
                 None
             } else {
@@ -2068,21 +2144,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .err()
                     .map(|err| err.to_string())
             };
-            let Some(_instance) = desktop::Instance::open(background)? else {
-                return Ok(());
-            };
-            let icon = app_icon::load();
-            let icon = egui::IconData {
-                width: icon.width(),
-                height: icon.height(),
-                rgba: icon.into_raw(),
-            };
             let options = eframe::NativeOptions {
-                viewport: egui::ViewportBuilder::default()
-                    .with_icon(icon)
-                    .with_decorations(false)
+                viewport: viewport
                     .with_inner_size(Vec2::new(1080.0, 690.0))
                     .with_min_inner_size(Vec2::new(900.0, 600.0)),
+                centered: true,
                 ..Default::default()
             };
             eframe::run_native(

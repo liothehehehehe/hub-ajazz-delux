@@ -77,7 +77,7 @@ impl Default for Settings {
             last_profile: Some(3),
             restore_profile: false,
             restore_white: false,
-            zone_theme: false,
+            zone_theme: true,
         }
     }
 }

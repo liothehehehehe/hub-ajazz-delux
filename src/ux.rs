@@ -83,33 +83,6 @@ fn draw_card_mounts(painter: &egui::Painter, rect: Rect) {
     }
 }
 
-pub fn load_zone_background(context: &egui::Context) -> Option<egui::TextureHandle> {
-    let decoded = image::load_from_memory_with_format(
-        include_bytes!("../assets/zone-background.png"),
-        image::ImageFormat::Png,
-    )
-    .ok()?
-    .into_rgba8();
-    Some(context.load_texture(
-        "zone-background",
-        egui::ColorImage::from_rgba_unmultiplied(
-            [decoded.width() as usize, decoded.height() as usize],
-            decoded.as_raw(),
-        ),
-        egui::TextureOptions::LINEAR,
-    ))
-}
-
-pub fn paint_zone_background(ui: &egui::Ui, texture: &egui::TextureHandle) {
-    let area = ui.max_rect().expand2(vec2(24.0, 20.0));
-    let size = texture.size_vec2();
-    let scale = (area.width() / size.x).max(area.height() / size.y);
-    let uv_size = area.size() / (size * scale);
-    let uv = Rect::from_center_size(pos2(0.5, 0.50), uv_size);
-    ui.painter()
-        .image(texture.id(), area, uv, Color32::from_gray(136));
-}
-
 pub fn configure(context: &egui::Context, zone: bool) {
     ZONE.with(|enabled| enabled.set(zone));
     use egui::{CornerRadius, TextStyle};
@@ -208,7 +181,7 @@ pub fn window_bar(
             actions.menu = response.on_hover_text("Menu · Alt+M").clicked();
             if show_home {
                 actions.home = ui
-                    .put(home, egui::Button::new("← Início").frame(false))
+                    .put(home, egui::Button::new("Início").frame(false))
                     .clicked();
             }
             if let Some(label) = keyboard_badge {
@@ -319,10 +292,14 @@ pub fn window_bar(
 
 pub fn panel_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(surface())
+        .fill(panel_surface())
         .stroke(Stroke::new(1.0_f32, border()))
         .corner_radius(if zone_enabled() { 6 } else { 14 })
         .inner_margin(egui::Margin::same(18))
+}
+
+pub fn panel_surface() -> Color32 {
+    themed(surface(), Color32::from_rgba_unmultiplied(18, 22, 16, 128))
 }
 
 pub fn centered(ui: &mut egui::Ui, max_width: f32, content: impl FnOnce(&mut egui::Ui)) {
@@ -772,7 +749,7 @@ impl DevicePhotos {
                     include_bytes!("../assets/kysona-m600-transparente.png").as_slice(),
                 ),
                 (
-                    "mad68",
+                    "ak680-max",
                     include_bytes!("../assets/ak680-max-abs-black.png").as_slice(),
                 ),
                 (
@@ -887,9 +864,27 @@ pub fn device_card(
     link: DeviceLink,
     charge: Option<MouseCharge>,
     glow: Option<&crate::light_preview::Glow>,
+    scene: Option<(&crate::presentation::Landscape, Rect)>,
 ) -> bool {
     let title = device.label();
-    let (rect, response) = card(ui, title, vec2(width, 375.0), false, true);
+    let size = vec2(width, 375.0);
+    let (rect, response) = if let Some((scene, screen)) = scene {
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+        scene.card(ui.painter(), screen, rect, response.hovered());
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                4,
+                Stroke::new(1.0_f32, accent().gamma_multiply(0.55)),
+                StrokeKind::Inside,
+            );
+        }
+        (rect, response)
+    } else {
+        card(ui, title, size, false, true)
+    };
     let painter = ui.painter();
     let accent = match device {
         Tab::Kysona => BLUE,
@@ -931,7 +926,7 @@ pub fn device_card(
         ),
     );
     let tint = if link == DeviceLink::Disconnected {
-        Color32::from_white_alpha(158)
+        Color32::from_white_alpha(220)
     } else {
         Color32::WHITE
     };
