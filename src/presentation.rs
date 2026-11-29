@@ -48,7 +48,7 @@ impl Landscapes {
 
     pub fn get(&self, tab: Tab) -> Option<&Landscape> {
         match tab {
-            Tab::Overview => self.0[0].as_ref(),
+            Tab::Overview | Tab::Settings => self.0[0].as_ref(),
             Tab::Keyboard => self.0[1].as_ref(),
             Tab::Delux => self.0[2].as_ref(),
             Tab::Kysona => None,

@@ -3,6 +3,7 @@
 mod app_icon;
 mod battery;
 mod desktop;
+mod desktop_shortcut;
 mod device_features;
 mod firmware;
 mod keyboard;
@@ -338,6 +339,8 @@ struct App {
     confirm_full_profile: Option<u64>,
     quitting: bool,
     startup: bool,
+    shortcut: Result<bool, String>,
+    settings_feedback: Option<(bool, String)>,
     key: usize,
     label: &'static str,
     performance_drafts: [Option<Performance>; device_features::MATRIX_SIZE],
@@ -396,6 +399,8 @@ impl App {
             confirm_full_profile: None,
             quitting: false,
             startup: desktop::startup_enabled(),
+            shortcut: Ok(false),
+            settings_feedback: None,
             active_mode: None,
             key: 17,
             label: "W",
@@ -621,6 +626,12 @@ impl App {
         self.keyboard_menu_pinned = false;
         match tab {
             mice::Tab::Keyboard => self.refresh_keyboard_page(),
+            mice::Tab::Settings => {
+                self.startup = desktop::startup_enabled();
+                self.shortcut = desktop_shortcut::enabled().map_err(|error| error.to_string());
+                self.settings_feedback = None;
+                context.request_repaint();
+            }
             mice::Tab::Overview => {
                 self.gallery_lighting.refresh();
                 context.request_repaint();
@@ -870,28 +881,6 @@ impl App {
                 }
             });
         });
-        ui.heading("Bandeja e reconexão");
-        let mut startup = self.startup;
-        if ui
-            .checkbox(&mut startup, "Abrir o hub ao entrar no Windows")
-            .changed()
-        {
-            let result = desktop::set_startup(startup);
-            if result.is_ok() {
-                self.startup = startup;
-            }
-            self.report(result, "Inicialização do Windows atualizada.");
-        }
-        let mut profile = settings.restore_profile;
-        if ui
-            .checkbox(&mut profile, "Reaplicar último perfil ao conectar")
-            .changed()
-        {
-            let result = self
-                .store
-                .update(|settings| settings.restore_profile = profile);
-            self.report(result, "Preferências de reconexão salvas.");
-        }
     }
     fn performance(&mut self, ui: &mut egui::Ui) {
         use PerformancePage::*;
@@ -1567,6 +1556,7 @@ impl eframe::App for App {
                     }
                     mice::Tab::Kysona => {}
                     mice::Tab::Keyboard => ux::centered(ui, 1320.0, |ui| self.keyboard_panel(ui)),
+                    mice::Tab::Settings => self.settings_panel(ui),
                 }
             });
         self.drawer(context);
@@ -1575,6 +1565,83 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn settings_panel(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().id_salt("hub-settings").show(ui, |ui| {
+            ux::centered(ui, 870.0, |ui| {
+                ux::page_title(ui, "Configurações");
+                ui.add_space(10.0);
+                let width = ui.available_width();
+                ux::panel_frame().show(ui, |ui| {
+                    ui.set_width(width - 38.0);
+                    ux::section_title(ui, "Preferências");
+                    let mut zone = self.zone_theme;
+                    if ui.checkbox(&mut zone, "Tema S.T.A.L.K.E.R.").changed() {
+                        let result = self.store.update(|settings| settings.zone_theme = zone);
+                        if result.is_ok() {
+                            self.zone_theme = zone;
+                            ux::configure(ui.ctx(), zone);
+                            ui.ctx().request_repaint();
+                        }
+                        self.report_settings(result, "Tema atualizado.");
+                    }
+                    let mut startup = self.startup;
+                    if ui.checkbox(&mut startup, "Abrir o hub ao entrar no Windows").changed() {
+                        let result = desktop::set_startup(startup);
+                        if result.is_ok() {
+                            self.startup = startup;
+                        }
+                        self.report_settings(result, "Inicialização do Windows atualizada.");
+                    }
+                    let mut shortcut = self.shortcut.as_ref().copied().unwrap_or(false);
+                    if ui.add_enabled(self.shortcut.is_ok(), egui::Checkbox::new(&mut shortcut, "Atalho na área de trabalho")).changed() {
+                        let result = desktop_shortcut::set_enabled(shortcut);
+                        if result.is_ok() {
+                            self.shortcut = Ok(shortcut);
+                        }
+                        self.report_settings(result, "Atalho da área de trabalho atualizado.");
+                    }
+                    if let Err(error) = &self.shortcut {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                    let mut reconnect = self.store.get().restore_profile;
+                    if ui.checkbox(&mut reconnect, "Reaplicar último perfil ao conectar o teclado").changed() {
+                        let result = self.store.update(|settings| settings.restore_profile = reconnect);
+                        self.report_settings(result, "Preferência de reconexão atualizada.");
+                    }
+                    if let Some((error, message)) = &self.settings_feedback {
+                        ui.colored_label(if *error { Color32::LIGHT_RED } else { ux::accent() }, message);
+                    }
+                });
+                ui.add_space(12.0);
+                ux::panel_frame().show(ui, |ui| {
+                    ui.set_width(width - 38.0);
+                    ux::section_title(ui, "Integrações e fontes");
+                    ui.colored_label(ux::muted(), concat!("Hub ", env!("CARGO_PKG_VERSION"), " · HIDAPI 2.6.7 · comunicação HID do Windows"));
+                    ui.add_space(6.0);
+                    ui.strong("AJAZZ AK680 MAX com fio e RGB");
+                    ui.label("USB 0C45:80B2 · integração nativa de atuação, perfis e RGB.");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.hyperlink_to("Protocolo ajazzdesktopify 0.1.0 (shorekeeper)", "https://github.com/shorekeeper/ajazzdesktopify/tree/2f72ff1dec56e0386c0be733a9683e67718d4783");
+                        ui.hyperlink_to("Configurador oficial AJAZZ", "https://ajazz.driveall.cn/");
+                    });
+                    ui.add_space(6.0);
+                    ui.strong("Delux M800DB 2022 · 3325 / 3335");
+                    ui.label("USB 248A:5B2E (cabo) · 248A:5B2F (receptor).");
+                    ui.label("O hub detecta esta revisão. Os ajustes do mouse exigem o configurador oficial.");
+                    ui.hyperlink_to("DELUX M800DB DRIVER 1.0.0.1 · fonte oficial",
+                        "https://www.deluxworld.com/en-service-12.html?gl=100");
+                });
+            });
+        });
+    }
+
+    fn report_settings(&mut self, result: std::io::Result<()>, success: &str) {
+        self.settings_feedback = Some(match result {
+            Ok(()) => (false, success.into()),
+            Err(error) => (true, error.to_string()),
+        });
+    }
+
     fn drawer(&mut self, context: &egui::Context) {
         const WIDTH: f32 = 206.0;
         let (screen, pointer, dragging, toggle, escape) = context.input(|input| {
@@ -1627,7 +1694,12 @@ impl App {
                             }
                         });
                         ui.add_space(14.0);
-                        for tab in [mice::Tab::Overview, mice::Tab::Keyboard, mice::Tab::Delux] {
+                        for tab in [
+                            mice::Tab::Overview,
+                            mice::Tab::Keyboard,
+                            mice::Tab::Delux,
+                            mice::Tab::Settings,
+                        ] {
                             let active = tab == self.device_tab;
                             if ui
                                 .add_sized(
@@ -1639,19 +1711,6 @@ impl App {
                                 .clicked()
                             {
                                 next = Some(tab);
-                            }
-                        }
-                        ui.add_space(10.0);
-                        ui.separator();
-                        let mut zone = self.zone_theme;
-                        if ui.checkbox(&mut zone, "Tema S.T.A.L.K.E.R.").changed() {
-                            match self.store.update(|settings| settings.zone_theme = zone) {
-                                Ok(()) => {
-                                    self.zone_theme = zone;
-                                    ux::configure(context, zone);
-                                    context.request_repaint();
-                                }
-                                Err(error) => self.report(Err(error), "Tema salvo."),
                             }
                         }
                         if self.has_tray() {
@@ -2075,6 +2134,7 @@ impl App {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref() {
+        Some("--remover-atalho") => desktop_shortcut::set_enabled(false)?,
         Some("--monitor-bateria") => battery::run()?,
         Some("--identificar-delux") => mice::identify_delux()?,
         Some("--baterias") => {

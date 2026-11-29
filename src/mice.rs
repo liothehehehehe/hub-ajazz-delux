@@ -286,6 +286,7 @@ pub enum Tab {
     Keyboard,
     Kysona,
     Delux,
+    Settings,
 }
 
 impl Tab {
@@ -295,6 +296,7 @@ impl Tab {
             Self::Keyboard => "AJAZZ AK680 MAX",
             Self::Kysona => "Kysona M600",
             Self::Delux => "Delux M800DB 2022",
+            Self::Settings => "Configurações",
         }
     }
 }
@@ -357,7 +359,7 @@ fn read(tab: Tab, previous: Option<(Snapshot, Settings)>) -> Result<Snapshot> {
                 "M800DB 2022 detectado por {connection}. Os ajustes e a bateria ainda aguardam validação no dispositivo."
             ))
         }
-        Tab::Overview | Tab::Keyboard => unreachable!(),
+        Tab::Overview | Tab::Keyboard | Tab::Settings => unreachable!(),
     }
 }
 

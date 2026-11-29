@@ -786,7 +786,7 @@ impl DevicePhotos {
             Tab::Kysona => 0,
             Tab::Keyboard => 1,
             Tab::Delux => 2,
-            Tab::Overview => return None,
+            Tab::Overview | Tab::Settings => return None,
         };
         let texture = self.0[index].as_ref()?;
         let uv = if device == Tab::Keyboard {
@@ -894,7 +894,7 @@ pub fn device_card(
         Tab::Kysona => BLUE,
         Tab::Keyboard => accent(),
         Tab::Delux => GREEN,
-        Tab::Overview => return false,
+        Tab::Overview | Tab::Settings => return false,
     };
     painter.rect_filled(
         Rect::from_min_size(rect.min + vec2(18.0, 21.0), vec2(3.0, 22.0)),

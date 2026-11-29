@@ -1,5 +1,5 @@
 ﻿#ifndef HubVersion
-  #define HubVersion "0.2.0"
+  #define HubVersion "0.2.1"
 #endif
 
 [Setup]
@@ -46,3 +46,6 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Hub-AJAZZ-Delux.exe"; Description: "Abrir o hub"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\Hub-AJAZZ-Delux.exe"; Parameters: "--remover-atalho"; Flags: runhidden; RunOnceId: "DesktopShortcut"

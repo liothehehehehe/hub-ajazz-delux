@@ -10,7 +10,7 @@ Edição Windows em Rust com a interface do Hub de periféricos.
 
 Baixe o instalador para Windows na página **Releases**. Por padrão, ele cria um atalho na área de trabalho e abre o hub ao entrar no Windows. O executável portátil também está disponível.
 
-O tema S.T.A.L.K.E.R. usa cenários originais, fundos desfocados nos cartões e transições ao abrir cada periférico. A opção **Tema S.T.A.L.K.E.R.** no menu lateral alterna o visual e salva a preferência localmente.
+O tema S.T.A.L.K.E.R. usa cenários originais, fundos desfocados nos cartões e transições ao abrir cada periférico. Em **Menu → Configurações** ficam as opções de tema, abertura com o Windows e atalho na área de trabalho. A mesma tela lista as versões e as fontes das integrações.
 
 Para compilar, use Rust no Windows com a ferramenta de recursos do compilador disponível no PATH. No alvo MSVC use o Windows SDK com `rc.exe`. No alvo GNU use MinGW-w64 com `windres` e o linker do mesmo toolchain.
 
